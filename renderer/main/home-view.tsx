@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { LayersIcon, ScissorsIcon, ShrinkIcon, ImagesIcon, FileStackIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { LayersIcon, ScissorsIcon, ShrinkIcon, ImagesIcon, FileStackIcon, ChevronLeftIcon } from "lucide-react";
 import { Toolbar, ToolbarContent, ToolbarTitle, ScrollArea, Button, Text } from "@glaze/core/components";
 
+import { ToolGrid } from "../components/ToolGrid";
 import { DropZone } from "../components/DropZone";
 import { ThumbnailGrid, type GridItem } from "../components/ThumbnailGrid";
 import { ActionBar, type ActionBarAction } from "../components/ActionBar";
@@ -29,9 +31,44 @@ import {
 import type { DroppedEntry } from "../lib/use-file-drop";
 import type { ImageFormat, LoadedFile, PageEntry, ResultInfo, ToolId } from "../lib/types";
 
-type Phase = "empty" | "ready" | "processing" | "done" | "error";
+type Phase = "home" | "empty" | "ready" | "processing" | "done" | "error";
 
 const THUMB_WIDTH = 240;
+
+// Per-tool context shown on the drop screen and in the toolbar title.
+const TOOL_META: Record<ToolId, { title: string; dropHint: string; icon: LucideIcon }> = {
+  merge: { title: "Merge PDF", dropHint: "Drop the PDFs you want to combine, or click to choose.", icon: LayersIcon },
+  split: { title: "Split PDF", dropHint: "Drop a PDF to pick the pages to extract, or click to choose.", icon: ScissorsIcon },
+  compress: { title: "Compress PDF", dropHint: "Drop a PDF to shrink, or click to choose.", icon: ShrinkIcon },
+  convert: {
+    title: "Convert PDF",
+    dropHint: "Drop a PDF (→ images) or images (→ PDF), or click to choose.",
+    icon: ImagesIcon,
+  },
+};
+
+// After files arrive, decide whether we can jump straight into the tool the
+// user picked from the grid, or fall back to the suggested-action bar.
+function resolveActiveTool(intended: ToolId | null, files: LoadedFile[]): ToolId | null {
+  if (!intended || files.length === 0) {
+    return null;
+  }
+  const singlePdf = files.length === 1 && files[0].kind === "pdf";
+  const allImages = files.every((file) => file.kind === "image");
+  const allPdf = files.every((file) => file.kind === "pdf");
+  switch (intended) {
+    case "merge":
+      return allPdf ? "merge" : null;
+    case "split":
+      return singlePdf ? "split" : null;
+    case "compress":
+      return singlePdf ? "compress" : null;
+    case "convert":
+      return singlePdf || allImages ? "convert" : null;
+    default:
+      return null;
+  }
+}
 
 async function buildLoadedFile(name: string, path: string | null, size: number, bytes: Uint8Array): Promise<LoadedFile> {
   const isPdf = name.toLowerCase().endsWith(".pdf");
@@ -49,9 +86,10 @@ async function buildLoadedFile(name: string, path: string | null, size: number, 
 export function HomeView() {
   const shouldReduceMotion = useReducedMotion();
 
-  const [phase, setPhase] = useState<Phase>("empty");
+  const [phase, setPhase] = useState<Phase>("home");
   const [files, setFiles] = useState<LoadedFile[]>([]);
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
+  const [intendedTool, setIntendedTool] = useState<ToolId | null>(null);
 
   const [pages, setPages] = useState<PageEntry[]>([]);
 
@@ -72,12 +110,30 @@ export function HomeView() {
   const allPdf = files.length > 0 && files.every((file) => file.kind === "pdf");
 
   // ── Ingestion ────────────────────────────────────────────────────────
-  const ingestFiles = useCallback(async (loaded: LoadedFile[]) => {
-    setFiles((prev) => [...prev, ...loaded]);
+  const ingestFiles = useCallback(
+    async (loaded: LoadedFile[]) => {
+      setResult(null);
+      setErrorMessage(null);
+      setFiles((prev) => {
+        const next = [...prev, ...loaded];
+        setActiveTool(resolveActiveTool(intendedTool, next));
+        return next;
+      });
+      setPhase("ready");
+    },
+    [intendedTool],
+  );
+
+  // ── Tool grid selection ──────────────────────────────────────────────
+  const selectTool = useCallback((tool: ToolId) => {
+    console.log("[HomeView:selectTool]", { tool });
+    setIntendedTool(tool);
+    setFiles([]);
+    setPages([]);
     setResult(null);
     setActiveTool(null);
     setErrorMessage(null);
-    setPhase("ready");
+    setPhase("empty");
   }, []);
 
   const handleDroppedEntries = useCallback(
@@ -484,16 +540,17 @@ export function HomeView() {
     setPages([]);
     setResult(null);
     setActiveTool(null);
+    setIntendedTool(null);
     setErrorMessage(null);
     setProgress(null);
     setEstimatedSize(null);
     setQuality(0.6);
-    setPhase("empty");
+    setPhase("home");
   }, []);
 
   const handleRetry = useCallback(() => {
     setErrorMessage(null);
-    setPhase(files.length > 0 ? "ready" : "empty");
+    setPhase(files.length > 0 ? "ready" : "home");
   }, [files.length]);
 
   // ── Suggested action(s) ──────────────────────────────────────────────
@@ -540,16 +597,39 @@ export function HomeView() {
 
   const fadeTransition = shouldReduceMotion ? { duration: 0 } : { duration: 0.22, ease: "easeOut" as const };
 
+  const currentToolId = activeTool ?? intendedTool;
+  const headerTitle = currentToolId ? TOOL_META[currentToolId].title : "PDF Toolkit";
+  const dropMeta = intendedTool ? TOOL_META[intendedTool] : null;
+
   return (
     <div className="flex h-full flex-col">
       <Toolbar>
         <ToolbarContent>
-          <ToolbarTitle>PDF Toolkit</ToolbarTitle>
+          {phase !== "home" ? (
+            <Button variant="transparent" onClick={resetAll} aria-label="Back to tools" className="-ml-2 gap-1">
+              <ChevronLeftIcon className="size-4" />
+              Tools
+            </Button>
+          ) : null}
+          <ToolbarTitle>{headerTitle}</ToolbarTitle>
         </ToolbarContent>
       </Toolbar>
 
       <div className="flex-1 overflow-hidden">
         <AnimatePresence mode="wait">
+          {phase === "home" ? (
+            <motion.div
+              key="home"
+              className="h-full"
+              initial={shouldReduceMotion ? undefined : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={shouldReduceMotion ? undefined : { opacity: 0 }}
+              transition={fadeTransition}
+            >
+              <ToolGrid onSelect={selectTool} onFiles={handleDroppedEntries} />
+            </motion.div>
+          ) : null}
+
           {phase === "empty" ? (
             <motion.div
               key="empty"
@@ -559,7 +639,14 @@ export function HomeView() {
               exit={shouldReduceMotion ? undefined : { opacity: 0 }}
               transition={fadeTransition}
             >
-              <DropZone onFiles={handleDroppedEntries} onPick={handlePick} />
+              <DropZone
+                onFiles={handleDroppedEntries}
+                onPick={handlePick}
+                title={dropMeta?.title}
+                description={dropMeta?.dropHint}
+                icon={dropMeta?.icon}
+                ariaLabel={dropMeta ? `${dropMeta.title}: ${dropMeta.dropHint}` : undefined}
+              />
             </motion.div>
           ) : null}
 
