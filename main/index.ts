@@ -13,6 +13,7 @@ import { app, BrowserWindow, Menu, logger, initDevToolsButtonState } from "@glaz
 import { registerHandlers } from "./handlers/index.js";
 import { getPreloadPath, getWindowUrl } from "./windows/window-paths.js";
 import { openSettingsWindow } from "./windows/settings-window.js";
+import { initTray } from "./tray.js";
 
 // Get directory paths
 const __filename = fileURLToPath(import.meta.url);
@@ -59,10 +60,10 @@ async function createMainWindow() {
   // In production: __dirname = build/main, package.json is at ../../package.json
   const packageJsonPath = path.join(__dirname, "..", "..", "package.json");
 
-  const minWindowWidth = 390;
-  const minWindowHeight = 456;
+  const minWindowWidth = 720;
+  const minWindowHeight = 600;
   const windowWidth = 1000;
-  const windowHeight = 700;
+  const windowHeight = 720;
   let windowTitle = "Glaze App";
 
   try {
@@ -133,6 +134,15 @@ async function createMainWindow() {
     timestamp: new Date().toISOString(),
     duration_ms: loadURLEndTime - loadURLStartTime,
   });
+}
+
+// ── Tray helper ───────────────────────────────────────────────────────
+async function showOrCreateMainWindow(): Promise<void> {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+  } else {
+    await createMainWindow();
+  }
 }
 
 // ── Application menu ──────────────────────────────────────────────────
@@ -218,6 +228,9 @@ app.whenReady().then(async () => {
   await appAiDevHarness?.runAppAiAutotest();
 
   await setupApplicationMenu();
+
+  initTray(showOrCreateMainWindow);
+  logger.info("main", "Tray initialized");
 
   createMainWindow()
     .then(() => {

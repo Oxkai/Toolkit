@@ -8,6 +8,7 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 
 import { appHandlers } from "./app.js";
+import { pdfHandlers } from "./pdf.js";
 import { getSettingsWindow, openSettingsWindow } from "../windows/settings-window.js";
 
 import { ipcMain, logger } from "@glaze/core/backend";
@@ -38,12 +39,38 @@ export function registerHandlers(): void {
     getSettingsWindow()?.close();
   });
 
-  logger.info("handlers", "✓ IPC handlers registered");
+  // PDF Toolkit handlers - file IO, clipboard, and worker-window lifecycle
+  ipcMain.handle("pdf:readFiles", async (_event, req) => {
+    return await pdfHandlers.readFiles(req);
+  });
 
-  // TODO: Add more handlers here using ipcMain.handle()
-  // Example:
-  // ipcMain.handle('file:read', async (event, path) => {
-  //   const fs = await import('fs/promises');
-  //   return await fs.readFile(path, 'utf-8');
-  // });
+  ipcMain.handle("pdf:getSaveInfo", async (_event, req) => {
+    return await pdfHandlers.getSaveInfo(req);
+  });
+
+  ipcMain.handle("pdf:save", async (_event, req) => {
+    return await pdfHandlers.save(req);
+  });
+
+  ipcMain.handle("pdf:saveImages", async (_event, req) => {
+    return await pdfHandlers.saveImages(req);
+  });
+
+  ipcMain.handle("pdf:reveal", async (_event, req) => {
+    return await pdfHandlers.reveal(req);
+  });
+
+  ipcMain.handle("pdf:copyToClipboard", async (_event, req) => {
+    return await pdfHandlers.copyToClipboard(req);
+  });
+
+  ipcMain.handle("worker:complete", async (_event, req) => {
+    return await pdfHandlers.workerComplete(req);
+  });
+
+  ipcMain.handle("worker:failed", async (_event, req) => {
+    return await pdfHandlers.workerFailed(req);
+  });
+
+  logger.info("handlers", "✓ IPC handlers registered");
 }
