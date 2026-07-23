@@ -15,7 +15,16 @@ import { ResultView, type ChainSuggestion } from "../components/ResultView";
 import { ProgressBar } from "../components/ProgressBar";
 import { ErrorState } from "../components/ErrorState";
 
-import { getPageCount, renderThumbnail, merge, extractPages, compress, pdfToImages, imagesToPdf } from "../lib/pdf-ops";
+import {
+  getPageCount,
+  renderThumbnail,
+  merge,
+  extractPages,
+  extractSeparate,
+  compress,
+  pdfToImages,
+  imagesToPdf,
+} from "../lib/pdf-ops";
 import {
   readFiles,
   getSaveInfo,
@@ -27,7 +36,9 @@ import {
   saveAs,
   base64ToUint8Array,
   uint8ArrayToBase64,
+  formatBytes,
 } from "../lib/bridge";
+import type { SplitMode } from "../components/SplitControls";
 import type { DroppedEntry } from "../lib/use-file-drop";
 import type { ImageFormat, LoadedFile, PageEntry, ResultInfo, ToolId } from "../lib/types";
 
@@ -70,6 +81,36 @@ function resolveActiveTool(intended: ToolId | null, files: LoadedFile[]): ToolId
   }
 }
 
+/** Parse a 1-based page range string like "1-3, 7, 10" into a set of zero-based indices. */
+function parsePageRange(text: string, totalPages: number): Set<number> {
+  const set = new Set<number>();
+  for (const part of text.split(",")) {
+    const token = part.trim();
+    if (!token) {
+      continue;
+    }
+    const range = token.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      let start = parseInt(range[1], 10);
+      let end = parseInt(range[2], 10);
+      if (start > end) {
+        [start, end] = [end, start];
+      }
+      for (let page = start; page <= end; page++) {
+        if (page >= 1 && page <= totalPages) {
+          set.add(page - 1);
+        }
+      }
+    } else if (/^\d+$/.test(token)) {
+      const page = parseInt(token, 10);
+      if (page >= 1 && page <= totalPages) {
+        set.add(page - 1);
+      }
+    }
+  }
+  return set;
+}
+
 async function buildLoadedFile(name: string, path: string | null, size: number, bytes: Uint8Array): Promise<LoadedFile> {
   const isPdf = name.toLowerCase().endsWith(".pdf");
   if (isPdf) {
@@ -92,6 +133,7 @@ export function HomeView() {
   const [intendedTool, setIntendedTool] = useState<ToolId | null>(null);
 
   const [pages, setPages] = useState<PageEntry[]>([]);
+  const [splitMode, setSplitMode] = useState<SplitMode>("single");
 
   const [quality, setQuality] = useState(0.6);
   const [estimatedSize, setEstimatedSize] = useState<number | null>(null);
@@ -99,6 +141,7 @@ export function HomeView() {
 
   const [convertFormat, setConvertFormat] = useState<ImageFormat>("png");
   const [convertScale, setConvertScale] = useState(2);
+  const [convertQuality, setConvertQuality] = useState(0.92);
 
   const [progress, setProgress] = useState<number | null>(null);
   const [processingLabel, setProcessingLabel] = useState("Working…");
@@ -194,9 +237,21 @@ export function HomeView() {
     });
   }, []);
 
-  // ── Page-level grid (split) ──────────────────────────────────────────
+  const handleRemoveFile = useCallback((id: string) => {
+    console.log("[HomeView:removeFile]", { id });
+    setFiles((prev) => {
+      const next = prev.filter((file) => file.id !== id);
+      if (next.length === 0) {
+        setActiveTool(null);
+        setPhase("empty");
+      }
+      return next;
+    });
+  }, []);
+
+  // ── Page-level grid (split + convert PDF→images) ─────────────────────
   useEffect(() => {
-    if (activeTool !== "split" || !singlePdf) {
+    if ((activeTool !== "split" && activeTool !== "convert") || !singlePdf) {
       return;
     }
     let cancelled = false;
@@ -238,6 +293,25 @@ export function HomeView() {
 
   const handlePageToggle = useCallback((id: string) => {
     setPages((prev) => prev.map((page) => (String(page.index) === id ? { ...page, included: !page.included } : page)));
+  }, []);
+
+  const handleSelectAllPages = useCallback(
+    () => setPages((prev) => prev.map((page) => ({ ...page, included: true }))),
+    [],
+  );
+  const handleSelectNoPages = useCallback(
+    () => setPages((prev) => prev.map((page) => ({ ...page, included: false }))),
+    [],
+  );
+  const handleApplyRange = useCallback((text: string) => {
+    console.log("[HomeView:applyRange]", { text });
+    setPages((prev) => {
+      const set = parsePageRange(text, prev.length);
+      if (set.size === 0) {
+        return prev;
+      }
+      return prev.map((page) => ({ ...page, included: set.has(page.index) }));
+    });
   }, []);
 
   const selectedPageCount = pages.filter((page) => page.included).length;
@@ -297,11 +371,41 @@ export function HomeView() {
       return;
     }
     const indices = pages.filter((page) => page.included).map((page) => page.index);
-    console.log("[HomeView:split] start", { indices });
-    setProcessingLabel("Extracting pages…");
+    console.log("[HomeView:split] start", { indices, splitMode });
     setPhase("processing");
-    setProgress(null);
     try {
+      if (splitMode === "separate") {
+        setProcessingLabel("Splitting into separate files…");
+        setProgress(0);
+        const parts = await extractSeparate(singlePdf.bytes, indices, (p) => setProgress(p));
+        const dirInfo = await getSaveInfo(singlePdf.path, "", "pdf");
+        const savedPaths: string[] = [];
+        let afterSize = 0;
+        for (const part of parts) {
+          const info = await getSaveInfo(singlePdf.path, `_page_${part.index + 1}`, "pdf");
+          const saved = await save({ fullPath: info.fullPath, dataBase64: uint8ArrayToBase64(part.bytes) });
+          savedPaths.push(saved.fullPath);
+          afterSize += part.bytes.length;
+        }
+        setResult({
+          kind: "pdf",
+          fileName: `${parts.length} pages split into separate files`,
+          sourcePath: singlePdf.path,
+          beforeSize: singlePdf.size,
+          afterSize,
+          beforePages: singlePdf.pageCount,
+          afterPages: parts.length,
+          savedDir: dirInfo.dir,
+          savedPaths,
+          toolUsed: "split",
+        });
+        setPhase("done");
+        console.log("[HomeView:split] done separate", { savedPaths });
+        return;
+      }
+
+      setProcessingLabel("Extracting pages…");
+      setProgress(null);
       const bytes = await extractPages(singlePdf.bytes, indices);
       const afterPages = await getPageCount(bytes);
       const saveInfo = await getSaveInfo(singlePdf.path, "_extracted", "pdf");
@@ -326,7 +430,7 @@ export function HomeView() {
       setErrorMessage("Couldn't extract those pages. Try selecting a different set of pages.");
       setPhase("error");
     }
-  }, [singlePdf, pages]);
+  }, [singlePdf, pages, splitMode]);
 
   const runCompress = useCallback(async () => {
     if (!singlePdf) {
@@ -410,8 +514,11 @@ export function HomeView() {
     setProgress(0);
     try {
       if (singlePdf) {
-        const images = await pdfToImages(singlePdf.bytes, { format: convertFormat, scale: convertScale }, (p) =>
-          setProgress(p),
+        const selectedIndices = pages.filter((page) => page.included).map((page) => page.index);
+        const images = await pdfToImages(
+          singlePdf.bytes,
+          { format: convertFormat, scale: convertScale, quality: convertQuality, pages: selectedIndices },
+          (p) => setProgress(p),
         );
         const saveInfo = await getSaveInfo(singlePdf.path, "", "pdf");
         const baseName = saveInfo.filename.replace(/\.pdf$/i, "");
@@ -456,7 +563,7 @@ export function HomeView() {
       setErrorMessage("Couldn't convert those files.");
       setPhase("error");
     }
-  }, [files, singlePdf, convertFormat, convertScale]);
+  }, [files, singlePdf, pages, convertFormat, convertScale, convertQuality]);
 
   // ── Save flow (result actions) ───────────────────────────────────────
   const resultPrimaryPath = result?.savedFullPath ?? result?.savedPaths?.[0] ?? null;
@@ -545,6 +652,8 @@ export function HomeView() {
     setProgress(null);
     setEstimatedSize(null);
     setQuality(0.6);
+    setSplitMode("single");
+    setConvertQuality(0.92);
     setPhase("home");
   }, []);
 
@@ -600,6 +709,10 @@ export function HomeView() {
   const currentToolId = activeTool ?? intendedTool;
   const headerTitle = currentToolId ? TOOL_META[currentToolId].title : "PDF Toolkit";
   const dropMeta = intendedTool ? TOOL_META[intendedTool] : null;
+
+  const showPageGrid = (activeTool === "split" || activeTool === "convert") && Boolean(singlePdf);
+  const mergeTotalPages = files.reduce((sum, file) => sum + file.pageCount, 0);
+  const mergeTotalSize = files.reduce((sum, file) => sum + file.size, 0);
 
   return (
     <div className="flex h-full flex-col">
@@ -718,7 +831,7 @@ export function HomeView() {
             >
               <ScrollArea className="h-full">
                 <div className="flex flex-col gap-6 p-6">
-                  {activeTool === "split" && singlePdf ? (
+                  {showPageGrid ? (
                     <ThumbnailGrid
                       items={pageGridItems}
                       onReorder={handlePageReorder}
@@ -731,6 +844,7 @@ export function HomeView() {
                       items={fileGridItems}
                       onReorder={handleFileReorder}
                       reorderable={files.length > 1}
+                      onRemove={files.length > 1 ? handleRemoveFile : undefined}
                       ariaLabel="Files"
                     />
                   )}
@@ -741,12 +855,25 @@ export function HomeView() {
 
                   {activeTool === "merge" ? (
                     <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-card bg-well p-4">
-                      <Text variant="strong">Drag to reorder the files above, then merge</Text>
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <Text variant="strong">Merge {files.length} files</Text>
+                        <Text variant="small" color="secondary">
+                          {mergeTotalPages} pages · {formatBytes(mergeTotalSize)} · drag to reorder, × to remove
+                        </Text>
+                      </div>
                       <div className="flex items-center gap-2">
+                        <Button variant="filled" onClick={() => void handlePick()} aria-label="Add more files">
+                          Add Files
+                        </Button>
                         <Button variant="filled" onClick={() => setActiveTool(null)} aria-label="Cancel merge">
                           Cancel
                         </Button>
-                        <Button variant="accent" onClick={() => void runMerge()} aria-label="Merge PDFs now">
+                        <Button
+                          variant="accent"
+                          onClick={() => void runMerge()}
+                          disabled={files.length < 2}
+                          aria-label="Merge PDFs now"
+                        >
                           Merge Now
                         </Button>
                       </div>
@@ -757,8 +884,11 @@ export function HomeView() {
                     <SplitControls
                       totalPages={singlePdf.pageCount}
                       selectedCount={selectedPageCount}
-                      onSelectAll={() => setPages((prev) => prev.map((page) => ({ ...page, included: true })))}
-                      onSelectNone={() => setPages((prev) => prev.map((page) => ({ ...page, included: false })))}
+                      mode={splitMode}
+                      onModeChange={setSplitMode}
+                      onSelectAll={handleSelectAllPages}
+                      onSelectNone={handleSelectNoPages}
+                      onApplyRange={handleApplyRange}
                       onExtract={() => void runSplit()}
                       onCancel={() => setActiveTool(null)}
                     />
@@ -783,6 +913,12 @@ export function HomeView() {
                       onFormatChange={setConvertFormat}
                       scale={convertScale}
                       onScaleChange={setConvertScale}
+                      quality={convertQuality}
+                      onQualityChange={setConvertQuality}
+                      totalPages={singlePdf ? singlePdf.pageCount : files.length}
+                      selectedCount={singlePdf ? selectedPageCount : files.length}
+                      onSelectAll={handleSelectAllPages}
+                      onSelectNone={handleSelectNoPages}
                       onConvert={() => void runConvert()}
                       onCancel={() => setActiveTool(null)}
                     />

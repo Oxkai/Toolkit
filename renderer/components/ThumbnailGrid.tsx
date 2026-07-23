@@ -14,6 +14,7 @@ interface ThumbnailGridProps {
   onReorder: (items: GridItem[]) => void;
   selectable?: boolean;
   onToggle?: (id: string) => void;
+  onRemove?: (id: string) => void;
   reorderable?: boolean;
   ariaLabel: string;
 }
@@ -26,7 +27,7 @@ const GRID_CLASSNAME = "grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap
  * keyboard reorder (arrow keys move the focused tile, tab moves between
  * tiles, space/enter toggles selection when selectable).
  */
-export function ThumbnailGrid({ items, onReorder, selectable = false, onToggle, reorderable = true, ariaLabel }: ThumbnailGridProps) {
+export function ThumbnailGrid({ items, onReorder, selectable = false, onToggle, onRemove, reorderable = true, ariaLabel }: ThumbnailGridProps) {
   const moveBy = (id: string, delta: number) => {
     const index = items.findIndex((item) => item.id === id);
     if (index === -1) {
@@ -55,6 +56,7 @@ export function ThumbnailGrid({ items, onReorder, selectable = false, onToggle, 
       selectable={selectable}
       draggable={reorderable}
       onActivate={() => onToggle?.(item.id)}
+      onRemove={onRemove ? () => onRemove(item.id) : undefined}
       onArrowNav={(direction) => {
         if (direction === "left" || direction === "up") {
           moveBy(item.id, -1);

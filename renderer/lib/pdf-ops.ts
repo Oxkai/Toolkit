@@ -84,6 +84,29 @@ export async function extractPages(bytes: Uint8Array, zeroBasedIndices: number[]
 }
 
 /**
+ * Split into one single-page PDF per given zero-based page index. Loads the
+ * source once and returns a byte payload per page, in the given order.
+ */
+export async function extractSeparate(
+  bytes: Uint8Array,
+  zeroBasedIndices: number[],
+  onProgress?: (progress: number) => void,
+): Promise<Array<{ index: number; bytes: Uint8Array }>> {
+  console.log("[pdf-ops:extractSeparate]", { indices: zeroBasedIndices });
+  const srcDoc = await PDFDocument.load(bytes);
+  const results: Array<{ index: number; bytes: Uint8Array }> = [];
+  for (let k = 0; k < zeroBasedIndices.length; k++) {
+    const index = zeroBasedIndices[k];
+    const outDoc = await PDFDocument.create();
+    const [page] = await outDoc.copyPages(srcDoc, [index]);
+    outDoc.addPage(page);
+    results.push({ index, bytes: await outDoc.save() });
+    onProgress?.((k + 1) / zeroBasedIndices.length);
+  }
+  return results;
+}
+
+/**
  * Recompress every page as a JPEG raster at the given quality (0..1) and
  * rebuild a PDF at the original page dimensions.
  */
@@ -135,19 +158,24 @@ export async function compress(
 /** Render every page of a PDF to a raster image, returning base64 payloads (no data-url prefix). */
 export async function pdfToImages(
   bytes: Uint8Array,
-  options: { format: ImageFormat; scale: number },
+  options: { format: ImageFormat; scale: number; quality?: number; pages?: number[] },
   onProgress?: (progress: number) => void,
-): Promise<Array<{ dataBase64: string; ext: string }>> {
-  console.log("[pdf-ops:pdfToImages]", options);
+): Promise<Array<{ dataBase64: string; ext: string; page: number }>> {
+  console.log("[pdf-ops:pdfToImages]", { format: options.format, scale: options.scale, pageCount: options.pages?.length });
   const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
   try {
-    const results: Array<{ dataBase64: string; ext: string }> = [];
+    const results: Array<{ dataBase64: string; ext: string; page: number }> = [];
     const mimeType = options.format === "png" ? "image/png" : "image/jpeg";
     const ext = options.format === "png" ? "png" : "jpg";
-    const numPages = doc.numPages;
+    const jpegQuality = options.quality ?? 0.92;
+    const indices =
+      options.pages && options.pages.length > 0
+        ? options.pages.slice().sort((a, b) => a - b)
+        : Array.from({ length: doc.numPages }, (_, i) => i);
 
-    for (let i = 0; i < numPages; i++) {
-      const page = await doc.getPage(i + 1);
+    for (let k = 0; k < indices.length; k++) {
+      const index = indices[k];
+      const page = await doc.getPage(index + 1);
       const viewport = page.getViewport({ scale: options.scale });
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.ceil(viewport.width));
@@ -158,10 +186,10 @@ export async function pdfToImages(
       }
       await page.render({ canvasContext: ctx, viewport }).promise;
 
-      const dataUrl = options.format === "jpeg" ? canvas.toDataURL(mimeType, 0.92) : canvas.toDataURL(mimeType);
+      const dataUrl = options.format === "jpeg" ? canvas.toDataURL(mimeType, jpegQuality) : canvas.toDataURL(mimeType);
       const dataBase64 = dataUrl.split(",")[1] ?? "";
-      results.push({ dataBase64, ext });
-      onProgress?.((i + 1) / numPages);
+      results.push({ dataBase64, ext, page: index });
+      onProgress?.((k + 1) / indices.length);
     }
 
     return results;

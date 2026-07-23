@@ -1,6 +1,6 @@
-import { forwardRef, type KeyboardEvent } from "react";
+import { forwardRef, type KeyboardEvent, type MouseEvent } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { CheckIcon, GripVerticalIcon } from "lucide-react";
+import { CheckIcon, GripVerticalIcon, XIcon } from "lucide-react";
 import { Text } from "@glaze/core/components";
 import { cn } from "@glaze/core/utils";
 
@@ -15,6 +15,8 @@ interface PageThumbProps {
   draggable?: boolean;
   onActivate?: () => void;
   onArrowNav?: (direction: "left" | "right" | "up" | "down") => void;
+  /** Show a remove (×) affordance (used by Merge to drop a file from the set). */
+  onRemove?: () => void;
   tabIndex?: number;
   /** Stable identifier written to data-thumb-id, used to refocus after a keyboard reorder. */
   thumbId?: string;
@@ -31,6 +33,7 @@ export const PageThumb = forwardRef<HTMLDivElement, PageThumbProps>(function Pag
     draggable = false,
     onActivate,
     onArrowNav,
+    onRemove,
     tabIndex = 0,
     thumbId,
   },
@@ -38,7 +41,17 @@ export const PageThumb = forwardRef<HTMLDivElement, PageThumbProps>(function Pag
 ) {
   const shouldReduceMotion = useReducedMotion();
 
+  const handleRemove = (event: MouseEvent) => {
+    event.stopPropagation();
+    onRemove?.();
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.key === "Backspace" || event.key === "Delete") && onRemove) {
+      event.preventDefault();
+      onRemove();
+      return;
+    }
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onActivate?.();
@@ -90,6 +103,17 @@ export const PageThumb = forwardRef<HTMLDivElement, PageThumbProps>(function Pag
           <div className="absolute right-1 top-1 rounded-md bg-popover/80 p-0.5 opacity-0 transition-opacity group-hover:opacity-100">
             <GripVerticalIcon className="size-3.5 text-tertiary" />
           </div>
+        ) : null}
+
+        {onRemove ? (
+          <button
+            type="button"
+            onClick={handleRemove}
+            aria-label={`Remove ${label}`}
+            className="absolute left-1 top-1 flex size-5 items-center justify-center rounded-full bg-popover/90 text-secondary opacity-0 transition-opacity hover:text-support-red group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <XIcon className="size-3" strokeWidth={2.5} />
+          </button>
         ) : null}
 
         {selectable ? (
