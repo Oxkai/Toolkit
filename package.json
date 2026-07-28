@@ -3,7 +3,7 @@
   "name": "pdf-toolkit",
   "version": "1.0.0",
   "productName": "PDF Toolkit",
-  "description": "Merge, split, compress, and convert",
+  "description": "Drop. Edit. Download. Done.",
   "iconDescription": "A native macOS PDF utility app for merging multiple documents, extracting specific pages, reducing file size with quality control, and converting between PDFs and images. The app emphasizes speed, clarity, and delightful interactions at every step. Think of overlapping document pages, a stack of papers being organized, or a PDF document transforming into different formats. Aesthetic: clean, native, calm, and responsive.",
   "private": true,
   "type": "module",
@@ -16,7 +16,6 @@
     "format": "node glaze.ts format"
   },
   "dependencies": {
-    "@radix-ui/colors": "^3.0.0",
     "@tanstack/react-query": "^5.87.4",
     "@tanstack/react-router": "^1.131.36",
     "class-variance-authority": "^0.7.1",
@@ -24,12 +23,15 @@
     "cmdk": "^1.1.1",
     "framer-motion": "^11.0.0",
     "lucide-react": "^0.542.0",
+    "mammoth": "^1.12.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.0.379",
+    "pptxgenjs": "^4.0.1",
     "radix-ui": "^1.4.3",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "tailwind-merge": "^3.3.1"
+    "tailwind-merge": "^3.3.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",
@@ -64,6 +66,6 @@
     "host": {
       "minVersion": "0.11.1.0"
     },
-    "updatedAt": 1784830925895
+    "updatedAt": 1785229672422
   }
 }

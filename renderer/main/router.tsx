@@ -4,7 +4,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { HomeView } from "./home-view";
+import { SettingsCloneView } from "./settings-clone-view";
 import { RootView } from "./root-view";
 import { QueryClient } from "@tanstack/react-query";
 import { ErrorBoundaryView } from "@glaze/core/components";
@@ -27,9 +27,9 @@ const rootRoute = createRootRouteWithContext<{
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: HomeView,
+  component: SettingsCloneView,
   staticData: {
-    title: "Home",
+    title: "General",
   },
 });
 

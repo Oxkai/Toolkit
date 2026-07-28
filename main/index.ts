@@ -14,6 +14,7 @@ import { registerHandlers } from "./handlers/index.js";
 import { getPreloadPath, getWindowUrl } from "./windows/window-paths.js";
 import { openSettingsWindow } from "./windows/settings-window.js";
 import { initTray } from "./tray.js";
+import { installDefaultsOnce, reinstallExisting, writeOpsScript } from "./services/quick-actions.js";
 
 // Get directory paths
 const __filename = fileURLToPath(import.meta.url);
@@ -89,6 +90,14 @@ async function createMainWindow() {
     minHeight: minWindowHeight,
     title: windowTitle,
     show: false, // Don't show until WebView is ready (prevents flickering)
+    // Behave like macOS System Settings: never fullscreen, and never zoom/maximize
+    // to fill the screen width.
+    fullscreenable: false,
+    maximizable: false,
+    // Solid window — no vibrancy so the desktop wallpaper never bleeds through the
+    // titlebar / rounded corners.
+    vibrancy: null,
+    backgroundColor: "#1c1c1e",
     webPreferences: {
       preload: getPreloadPath(),
     },
@@ -98,6 +107,34 @@ async function createMainWindow() {
   logger.info("main", "⏱️ [COLD_START] BrowserWindow constructor completed", {
     timestamp: new Date().toISOString(),
     duration_ms: browserWindowEndTime - browserWindowStartTime,
+  });
+
+  // ── Zoom shortcuts ──────────────────────────────────────────────────
+  // Cmd/Ctrl with =, +, - or 0 to zoom the whole UI in/out/reset. Handled at
+  // the input level so a bare Cmd+= works (the default menu role only binds
+  // Cmd+Plus, which needs Shift on most keyboards).
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") {
+      return;
+    }
+    const mod = process.platform === "darwin" ? input.meta : input.control;
+    if (!mod) {
+      return;
+    }
+    const wc = mainWindow?.webContents;
+    if (!wc) {
+      return;
+    }
+    if (input.key === "=" || input.key === "+") {
+      wc.setZoomLevel(Math.min(wc.getZoomLevel() + 0.5, 5));
+      event.preventDefault();
+    } else if (input.key === "-" || input.key === "_") {
+      wc.setZoomLevel(Math.max(wc.getZoomLevel() - 0.5, -3));
+      event.preventDefault();
+    } else if (input.key === "0") {
+      wc.setZoomLevel(0);
+      event.preventDefault();
+    }
   });
 
   // Wait for ready-to-show event before showing window (prevents flickering)
@@ -231,6 +268,14 @@ app.whenReady().then(async () => {
 
   initTray(showOrCreateMainWindow);
   logger.info("main", "Tray initialized");
+
+  // ── Quick Actions ───────────────────────────────────────────────────
+  // Write the shared ops script, then install the Services-menu entries on
+  // first run. Both the Finder rows and the tray invoke that one script.
+  writeOpsScript()
+    .then(() => installDefaultsOnce())
+    .then(() => reinstallExisting())
+    .catch((error) => logger.error("main", "Quick Action setup failed", error));
 
   createMainWindow()
     .then(() => {

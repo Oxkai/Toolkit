@@ -1,15 +1,54 @@
 /**
- * PDF Toolkit Handlers - file IO, clipboard, and worker-window IPC methods.
+ * PDF Toolkit Handlers — file IO, clipboard, and document conversion.
  *
- * All PDF processing (merge/split/compress/convert byte manipulation) happens
- * in the renderer. These handlers only do file IO, native shell/clipboard
- * access, notifications, and hidden worker-window lifecycle.
+ * In-app PDF editing happens in the renderer; these handlers cover file IO,
+ * native shell/clipboard access, and the qpdf-backed protect/unlock paths.
+ * The Finder Quick Actions are separate — see services/quick-actions.ts.
  */
 
-import { logger, Notification, shell } from "@glaze/core/backend";
+import { writeFile, unlink, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
+import { logger, BrowserWindow } from "@glaze/core/backend";
 import { pdfService } from "../services/pdf-service.js";
-import { destroyWorkerWindow } from "../windows/worker-window.js";
+
+const execFileP = promisify(execFile);
+
+/** Resolve the qpdf binary (GUI apps often lack Homebrew on PATH). */
+function qpdfBin(): string {
+  for (const p of ["/opt/homebrew/bin/qpdf", "/usr/local/bin/qpdf", "/usr/bin/qpdf"]) {
+    if (existsSync(p)) {
+      return p;
+    }
+  }
+  return "qpdf";
+}
+
+/** Run qpdf, tolerating warning exit codes (3) that still produce valid output. */
+async function runQpdf(args: string[], outPath: string): Promise<Buffer> {
+  try {
+    await execFileP(qpdfBin(), args);
+  } catch (error) {
+    const e = error as { code?: number; stderr?: string; message?: string };
+    const msg = String(e.stderr ?? e.message ?? "");
+    if (/invalid password/i.test(msg)) {
+      throw new Error("WRONG_PASSWORD");
+    }
+    if (/no such file|not found|ENOENT/i.test(msg) && !existsSync(outPath)) {
+      throw new Error("QPDF_MISSING");
+    }
+    // Exit code 3 = warnings; output is still written.
+    if (e.code !== 3 && !existsSync(outPath)) {
+      throw error;
+    }
+  }
+  return readFile(outPath);
+}
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -48,15 +87,6 @@ export interface RevealRequest {
 
 export interface CopyToClipboardRequest {
   path: string;
-}
-
-export interface WorkerCompleteRequest {
-  fullPath: string;
-  summary?: string;
-}
-
-export interface WorkerFailedRequest {
-  message: string;
 }
 
 function assertReadFilesRequest(req: unknown): ReadFilesRequest {
@@ -136,24 +166,6 @@ function assertCopyToClipboardRequest(req: unknown): CopyToClipboardRequest {
   return { path: req.path };
 }
 
-function assertWorkerCompleteRequest(req: unknown): WorkerCompleteRequest {
-  if (
-    !isRecord(req) ||
-    typeof req.fullPath !== "string" ||
-    (req.summary !== undefined && typeof req.summary !== "string")
-  ) {
-    throw new Error("worker:complete requires { fullPath: string, summary?: string }");
-  }
-  return { fullPath: req.fullPath, summary: req.summary };
-}
-
-function assertWorkerFailedRequest(req: unknown): WorkerFailedRequest {
-  if (!isRecord(req) || typeof req.message !== "string") {
-    throw new Error("worker:failed requires { message: string }");
-  }
-  return { message: req.message };
-}
-
 export const pdfHandlers = {
   async readFiles(req: unknown) {
     console.log("[pdf:readFiles]", { req });
@@ -231,57 +243,107 @@ export const pdfHandlers = {
     }
   },
 
-  async workerComplete(req: unknown) {
-    console.log("[worker]", { action: "complete", req });
+  /** Load a web page in a hidden window and print it to a PDF (returns base64). */
+  async htmlToPdf(req: unknown) {
+    if (!isRecord(req) || typeof req.url !== "string" || !req.url.trim()) {
+      throw new Error("pdf:htmlToPdf requires { url: string }");
+    }
+    let url = req.url.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      url = `https://${url}`;
+    }
+    console.log("[pdf:htmlToPdf]", { url });
+    const win = new BrowserWindow({
+      windowKey: "html-to-pdf",
+      show: false,
+      width: 900,
+      height: 1200,
+      webPreferences: {},
+    });
     try {
-      const { fullPath, summary } = assertWorkerCompleteRequest(req);
-
-      const notification = new Notification({
-        title: "PDF Toolkit",
-        body: summary || "Done",
-        actions: [{ type: "button", text: "Reveal in Finder" }],
-      });
-
-      notification.on("action", (_details, actionIndex) => {
-        if (actionIndex === 0) {
-          shell.showItemInFolder(fullPath);
-        }
-      });
-      notification.on("click", () => {
-        shell.showItemInFolder(fullPath);
-      });
-
-      notification.show();
-
-      destroyWorkerWindow();
-
-      return { ok: true as const };
+      await win.loadURL(url);
+      // Let fonts / layout settle before capturing.
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const data = await win.webContents.printToPDF({ printBackground: true, pageSize: "A4" });
+      return { dataBase64: data.toString("base64") };
     } catch (error) {
-      console.log("[worker] complete error", { error });
-      logger.error("pdf", "worker:complete failed", error);
+      logger.error("pdf", "pdf:htmlToPdf failed", error);
       throw error;
+    } finally {
+      win.destroy();
     }
   },
 
-  async workerFailed(req: unknown) {
-    console.log("[worker]", { action: "failed", req });
+  /** Render an in-memory HTML string to a PDF (returns base64). Used by Word/Excel → PDF. */
+  async htmlContentToPdf(req: unknown) {
+    if (!isRecord(req) || typeof req.html !== "string") {
+      throw new Error("pdf:htmlContentToPdf requires { html: string }");
+    }
+    console.log("[pdf:htmlContentToPdf]", { length: req.html.length });
+    const tmp = join(tmpdir(), `pdftk-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
+    await writeFile(tmp, req.html, "utf8");
+    const win = new BrowserWindow({
+      windowKey: "html-content-to-pdf",
+      show: false,
+      width: 900,
+      height: 1200,
+      webPreferences: {},
+    });
     try {
-      const { message } = assertWorkerFailedRequest(req);
-
-      const notification = new Notification({
-        title: "PDF Toolkit",
-        body: message,
-        urgency: "critical",
-      });
-      notification.show();
-
-      destroyWorkerWindow();
-
-      return { ok: true as const };
+      await win.loadFile(tmp);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const data = await win.webContents.printToPDF({ printBackground: true, pageSize: "A4" });
+      return { dataBase64: data.toString("base64") };
     } catch (error) {
-      console.log("[worker] failed error", { error });
-      logger.error("pdf", "worker:failed failed", error);
+      logger.error("pdf", "pdf:htmlContentToPdf failed", error);
       throw error;
+    } finally {
+      win.destroy();
+      await unlink(tmp).catch(() => {});
+    }
+  },
+
+  /** Encrypt a PDF with a password (256-bit AES) via qpdf. */
+  async protect(req: unknown) {
+    if (!isRecord(req) || typeof req.dataBase64 !== "string" || typeof req.password !== "string" || !req.password) {
+      throw new Error("pdf:protect requires { dataBase64, password }");
+    }
+    console.log("[pdf:protect]");
+    const inPath = join(tmpdir(), `pdftk-in-${Date.now()}.pdf`);
+    const outPath = join(tmpdir(), `pdftk-out-${Date.now()}.pdf`);
+    await writeFile(inPath, Buffer.from(req.dataBase64, "base64"));
+    try {
+      const out = await runQpdf(
+        ["--encrypt", `--user-password=${req.password}`, `--owner-password=${req.password}`, "--bits=256", "--", inPath, outPath],
+        outPath,
+      );
+      return { dataBase64: out.toString("base64") };
+    } finally {
+      await unlink(inPath).catch(() => {});
+      await unlink(outPath).catch(() => {});
+    }
+  },
+
+  /** Remove password protection from a PDF via qpdf (needs the password). */
+  async unlock(req: unknown) {
+    if (!isRecord(req) || typeof req.dataBase64 !== "string") {
+      throw new Error("pdf:unlock requires { dataBase64, password? }");
+    }
+    console.log("[pdf:unlock]");
+    const inPath = join(tmpdir(), `pdftk-in-${Date.now()}.pdf`);
+    const outPath = join(tmpdir(), `pdftk-out-${Date.now()}.pdf`);
+    await writeFile(inPath, Buffer.from(req.dataBase64, "base64"));
+    const args = ["--decrypt"];
+    if (typeof req.password === "string" && req.password) {
+      args.push(`--password=${req.password}`);
+    }
+    args.push(inPath, outPath);
+    try {
+      const out = await runQpdf(args, outPath);
+      return { dataBase64: out.toString("base64") };
+    } finally {
+      await unlink(inPath).catch(() => {});
+      await unlink(outPath).catch(() => {});
     }
   },
 };

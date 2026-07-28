@@ -57,6 +57,26 @@ export async function saveImages(params: {
   return invoke<SaveImagesResult>("pdf:saveImages", params);
 }
 
+export async function htmlToPdf(url: string): Promise<{ dataBase64: string }> {
+  console.log("[bridge:pdf:htmlToPdf]", { url });
+  return invoke<{ dataBase64: string }>("pdf:htmlToPdf", { url });
+}
+
+export async function htmlContentToPdf(html: string): Promise<{ dataBase64: string }> {
+  console.log("[bridge:pdf:htmlContentToPdf]", { length: html.length });
+  return invoke<{ dataBase64: string }>("pdf:htmlContentToPdf", { html });
+}
+
+export async function protectPdf(dataBase64: string, password: string): Promise<{ dataBase64: string }> {
+  console.log("[bridge:pdf:protect]");
+  return invoke<{ dataBase64: string }>("pdf:protect", { dataBase64, password });
+}
+
+export async function unlockPdf(dataBase64: string, password: string): Promise<{ dataBase64: string }> {
+  console.log("[bridge:pdf:unlock]");
+  return invoke<{ dataBase64: string }>("pdf:unlock", { dataBase64, password });
+}
+
 export async function reveal(path: string): Promise<{ ok: boolean }> {
   console.log("[bridge:pdf:reveal]", { path });
   return invoke<{ ok: boolean }>("pdf:reveal", { path });
@@ -67,14 +87,71 @@ export async function copyToClipboard(path: string): Promise<{ mode: string }> {
   return invoke<{ mode: string }>("pdf:copyToClipboard", { path });
 }
 
-export async function notifyWorkerComplete(fullPath: string, summary?: string): Promise<void> {
-  console.log("[bridge:worker:complete]", { fullPath, summary });
-  await invoke("worker:complete", { fullPath, summary });
+/* ── Video Toolkit (ffmpeg, filesystem-path based) ───────────────────────── */
+
+export interface VideoInfo {
+  name: string;
+  duration: number;
+  width: number;
+  height: number;
+  size: number;
+  hasAudio: boolean;
+  hasVideo: boolean;
+  format: string;
+  posterUrl: string;
 }
 
-export async function notifyWorkerFailed(message: string): Promise<void> {
-  console.log("[bridge:worker:failed]", { message });
-  await invoke("worker:failed", { message });
+export interface VideoResult {
+  outputPath: string;
+  dir: string;
+  size: number;
+  name: string;
+}
+
+/** Read a video's metadata + a poster frame (data URL) via ffprobe/ffmpeg. */
+export async function videoProbe(path: string): Promise<VideoInfo> {
+  console.log("[bridge:video:probe]", { path });
+  return invoke<VideoInfo>("video:probe", { path });
+}
+
+/** Run an ffmpeg operation; the output is written next to the source file. */
+export async function videoProcess(
+  op: "trim" | "crop" | "compress" | "convert" | "extract-audio" | "gif",
+  inputPath: string,
+  options: Record<string, unknown>,
+): Promise<VideoResult> {
+  console.log("[bridge:video:process]", { op, inputPath });
+  return invoke<VideoResult>("video:process", { op, inputPath, options });
+}
+
+/* ── Image Toolkit (sips/cwebp, filesystem-path based) ───────────────────── */
+
+export interface ImageInfo {
+  name: string;
+  width: number;
+  height: number;
+  size: number;
+  format: string;
+  posterUrl: string;
+}
+
+export interface ImageResult {
+  outputPath: string;
+  dir: string;
+  size: number;
+  name: string;
+}
+
+/** Read an image's metadata + a downscaled PNG preview (works for HEIC/RAW). */
+export async function imageProbe(path: string): Promise<ImageInfo> {
+  console.log("[bridge:image:probe]", { path });
+  return invoke<ImageInfo>("image:probe", { path });
+}
+
+/** Convert an image to another format; output is written next to the source. */
+export async function imageConvert(inputPath: string, ext: string): Promise<ImageResult> {
+  console.log("[bridge:image:process]", { inputPath, ext });
+  return invoke<ImageResult>("image:process", { inputPath, ext });
 }
 
 /** Resolve a filesystem path for a Finder-dropped File, if the host provides one. */
@@ -96,6 +173,30 @@ export async function pickFiles(): Promise<string[]> {
     return [];
   }
   return result.filePaths;
+}
+
+/** Open the native file picker filtered to specific extensions. Returns [] if canceled. */
+export async function pickFilesWith(name: string, extensions: string[]): Promise<string[]> {
+  const result = await window.glazeAPI.dialog.showOpenDialog({
+    properties: ["openFile", "multiSelections"],
+    filters: [{ name, extensions }],
+  });
+  if (result.canceled) {
+    return [];
+  }
+  return result.filePaths;
+}
+
+/** Open the native folder picker. Returns null if canceled. */
+export async function pickFolder(defaultPath?: string): Promise<string | null> {
+  const result = await window.glazeAPI.dialog.showOpenDialog({
+    properties: ["openDirectory", "createDirectory"],
+    defaultPath,
+  });
+  if (result.canceled || !result.filePaths[0]) {
+    return null;
+  }
+  return result.filePaths[0];
 }
 
 /** Open the native save dialog. Returns null if canceled. */

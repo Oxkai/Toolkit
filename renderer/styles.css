@@ -8,3 +8,133 @@
 @source "./**/*.{ts,tsx}";
 @source not "./preload.ts";
 @source not "./dev/**/*";
+
+/*
+ * Apple San Francisco type scale (macOS HIG), overriding Glaze's defaults so
+ * every <Text> matches native system typography. Glaze shipped +0.1px tracking
+ * and loose 18px leading; Apple's SF uses slightly-negative tracking at body
+ * sizes and tighter line heights. Values from Apple's SF Pro tracking table
+ * (11pt → +0.06, 13pt → −0.08, 15pt → −0.23).
+ */
+:root {
+  /* Body — 13pt Regular */
+  --text-regular: 13px;
+  --text-regular--line-height: 16px;
+  --text-regular--letter-spacing: -0.08px;
+  /* Headline — 13pt Semibold */
+  --text-strong: 13px;
+  --text-strong--line-height: 16px;
+  --text-strong--letter-spacing: -0.08px;
+  /* Subheadline — 11pt Regular */
+  --text-small: 11px;
+  --text-small--line-height: 13px;
+  --text-small--letter-spacing: 0.06px;
+  --text-small-strong: 11px;
+  --text-small-strong--line-height: 13px;
+  --text-small-strong--letter-spacing: 0.06px;
+  /* Title 3 — 15pt */
+  --text-large: 15px;
+  --text-large--line-height: 20px;
+  --text-large--letter-spacing: -0.23px;
+  --text-large-strong: 15px;
+  --text-large-strong--line-height: 20px;
+  --text-large-strong--letter-spacing: -0.23px;
+}
+
+/*
+ * Surfaces for the System-Settings-style shell (window backdrop, grouped cards,
+ * nested chips). Glaze's own tokens already flip with `.dark` (--fg/--bg, and
+ * everything derived: text-primary/secondary, bg-control, border-separator), so
+ * only the opaque surfaces need declaring per theme. Light mirrors macOS's
+ * grouped-list look: a light gray window with white cards; dark uses the soft
+ * charcoal window with lifted #2c2c2e cards, both measured off the real thing.
+ */
+:root {
+  --sc-window: #f2f2f7;
+  --sc-card: #ffffff;
+  --sc-raised: #e4e4e9;
+  /* Hairline around light cards — macOS separates white-on-gray with one; the
+     dark theme separates by luminance alone, so it's transparent there. */
+  --sc-hairline: rgb(0 0 0 / 7%);
+  /* Scrim over media previews (thumbnails, video frames): always dark, because
+     the content underneath is arbitrary imagery in both themes. */
+  --sc-scrim: rgb(0 0 0 / 55%);
+  --sc-scrim-soft: rgb(0 0 0 / 35%);
+  /* Ink that always sits on a scrim/colour fill — never flips with the theme. */
+  --sc-on-media: #ffffff;
+  /* Plate behind an image preview: neutral enough that both a white PNG and a
+     dark one stay visible against it. */
+  --sc-media-plate: #e9e9ee;
+  /* Secondary push button (the gray bezel next to the blue default). */
+  --sc-btn: #ffffff;
+  --sc-btn-ring: rgb(0 0 0 / 14%);
+  /* The well behind a sidebar icon chip, and how strongly its white glass
+     highlight/rim reads — the glass pass is built for a dark well, so it's
+     dialled back on a light one. */
+  --sc-icon-well: #e6e6eb;
+  --sc-glass-opacity: 0.4;
+  /* The launcher's small icon chip (a flatter cousin of the sidebar well). */
+  --sc-tile-bg: linear-gradient(180deg, #fdfdfd 0%, #f1f1f4 100%);
+  --sc-tile-border: rgb(0 0 0 / 12%);
+  /* Elevation. Light themes need far less spread to read as lifted. */
+  --sc-shadow-preview: 0 10px 30px rgb(0 0 0 / 14%);
+  --sc-shadow-drag: 0 10px 26px rgb(0 0 0 / 18%);
+  /* The empty-state drop well. It's a card sitting on the window, not a
+     recessed hole, so it takes the card fill and lifts one step on hover —
+     Glaze's `bg-control-subtle` sat almost exactly on the window colour, which
+     is what made the zone read as a flat slab instead of a surface. */
+  --sc-drop: #ffffff;
+  --sc-drop-hover: #f7f7fa;
+  /* The dashed "add more" well: an outline on the card it sits in, never a
+     fill, so it reads as an invitation rather than another surface. Only the
+     stroke responds to hover. */
+  --sc-drop-border: rgb(0 0 0 / 18%);
+  --sc-drop-border-hover: rgb(0 0 0 / 34%);
+}
+
+.dark {
+  /* Sampled off a real macOS 26 System Settings window in dark mode (SS/image.png):
+     window gutter rgb(37 39 40), card fill rgb(44 45 46). The 1–3 level channel
+     spread there is the "tint window background with wallpaper colour" setting
+     bleeding a hue in, so these are neutralised to the same luminance — Apple's
+     own semantic darks are neutral. The old #1c1c1e window was ten levels below
+     the real thing, which is what read as hard, near-black. */
+  --sc-window: #262626;
+  --sc-card: #2c2c2e;
+  --sc-raised: #3a3a3c;
+  --sc-hairline: transparent;
+  --sc-media-plate: #0e0e0e;
+  --sc-btn: #343639;
+  --sc-btn-ring: transparent;
+  --sc-icon-well: color-mix(in srgb, #000 10%, #1c1c1e);
+  --sc-glass-opacity: 1;
+  --sc-tile-bg: linear-gradient(180deg, #313131 0%, #1d1d1d 40.52%, #141414 100%);
+  --sc-tile-border: #686868;
+  --sc-shadow-preview: 0 16px 44px rgb(0 0 0 / 55%);
+  --sc-shadow-drag: 0 10px 26px rgb(0 0 0 / 50%);
+  --sc-drop: #2c2c2e;
+  --sc-drop-hover: #333335;
+  --sc-drop-border: rgb(255 255 255 / 15%);
+  --sc-drop-border-hover: rgb(255 255 255 / 32%);
+}
+
+@theme inline {
+  --color-sc-window: var(--sc-window);
+  --color-sc-card: var(--sc-card);
+  --color-sc-raised: var(--sc-raised);
+  --color-sc-hairline: var(--sc-hairline);
+  --color-sc-scrim: var(--sc-scrim);
+  --color-sc-scrim-soft: var(--sc-scrim-soft);
+  --color-sc-on-media: var(--sc-on-media);
+  --color-sc-media-plate: var(--sc-media-plate);
+  --color-sc-btn: var(--sc-btn);
+  --color-sc-btn-ring: var(--sc-btn-ring);
+  --color-sc-drop: var(--sc-drop);
+  --color-sc-drop-hover: var(--sc-drop-hover);
+  --color-sc-drop-border: var(--sc-drop-border);
+  --color-sc-drop-border-hover: var(--sc-drop-border-hover);
+}
+
+.settings-tool-sidebar [data-toolbar] {
+  transform: translateY(6px);
+}

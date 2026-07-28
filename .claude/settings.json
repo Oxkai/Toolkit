@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node glaze.ts type-check)",
+      "Bash(node glaze.ts build)",
+      "Bash(sips --help)",
+      "Bash(grep -iA2 \"formatOptions\\\\|-s format\")",
+      "Bash(sips --formats)"
+    ]
+  }
+}

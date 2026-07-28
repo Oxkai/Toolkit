@@ -22,6 +22,8 @@ export async function openSettingsWindow(): Promise<void> {
     title: "Settings",
     show: false,
     center: true,
+    fullscreenable: false,
+    maximizable: false,
     webPreferences: {
       preload: getPreloadPath(),
     },

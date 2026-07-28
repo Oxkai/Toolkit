@@ -16,3 +16,14 @@ Thumbs.db
 
 # Glaze agent temporary files
 tmp/*
+
+# Build output
+build/
+dist/
+
+# Local scratch — design reference screenshots and scraped notes, not project code
+SS/
+other/
+
+# Claude Code local state (settings.json is versioned, this isn't)
+.claude/.cc-writes/

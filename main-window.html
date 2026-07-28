@@ -15,17 +15,65 @@
     </script>
     <style>
       :root {
-        --background: hsl(0 0% 100% / 0.9);
+        --background: hsl(0 0% 100%);
       }
       .dark {
-        --background: hsl(0 0% 0% / 0.4);
+        /* Matches --sc-window (#262626) so the body never shows as a darker
+           seam behind the window chrome or during first paint. */
+        --background: hsl(0 0% 15%);
+      }
+      /* San Francisco (the macOS system font) everywhere, incl. form controls
+         which don't inherit font-family by default. Grayscale (not subpixel)
+         antialiasing so text renders crisp and light like native system UI. */
+      body,
+      button,
+      input,
+      textarea,
+      select,
+      [class] {
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro",
+          "Helvetica Neue", Helvetica, Arial, sans-serif;
       }
       body {
         background: var(--background);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+      }
+      /* Collapse the panel divider (the 1px `.resize-handle` line) between the
+         sidebar and content, keeping the frosted-glass sidebar intact. */
+      .resize-handle {
+        width: 0 !important;
+        background-color: transparent !important;
+      }
+      [data-resize-handle] {
+        background-color: transparent !important;
       }
     </style>
   </head>
   <body>
+    <!--
+      Squircle clip path and glass effect definitions for iOS/macOS-style
+      continuous corners. Copied verbatim from the Glaze host shell so our icon
+      tiles use the exact same corner curve as the app icon Glaze renders.
+      Corner radius is tuned to match a scaled app icon visually (~44%).
+    -->
+    <svg width="0" height="0" style="position: absolute">
+      <defs>
+        <clipPath id="squircle-clip" clipPathUnits="objectBoundingBox">
+          <path
+            d="M0 0.44C0 0.286 0 0.209 0.03 0.15C0.0564 0.0986 0.0986 0.0564 0.15 0.03C0.209 0 0.286 0 0.44 0H0.56C0.714 0 0.791 0 0.85 0.03C0.9014 0.0564 0.9436 0.0986 0.97 0.15C1 0.209 1 0.286 1 0.44V0.56C1 0.714 1 0.791 0.97 0.85C0.9436 0.9014 0.9014 0.9436 0.85 0.97C0.791 1 0.714 1 0.56 1H0.44C0.286 1 0.209 1 0.15 0.97C0.0986 0.9436 0.0564 0.9014 0.03 0.85C0 0.791 0 0.714 0 0.56V0.44Z"
+          />
+        </clipPath>
+        <linearGradient id="glass-border-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="rgba(255,255,255,0.45)" />
+          <stop offset="25%" stop-color="rgba(255,255,255,0.12)" />
+          <stop offset="50%" stop-color="rgba(255,255,255,0.06)" />
+          <stop offset="75%" stop-color="rgba(255,255,255,0.1)" />
+          <stop offset="100%" stop-color="rgba(255,255,255,0.25)" />
+        </linearGradient>
+      </defs>
+    </svg>
     <div id="root"></div>
     <!-- Preload is injected by the native layer via webPreferences.preload -->
     <script type="module" src="./renderer/main/index.tsx"></script>
